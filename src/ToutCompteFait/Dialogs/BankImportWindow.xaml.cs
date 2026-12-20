@@ -395,6 +395,9 @@ public partial class BankImportWindow : Window
         PreviewGrid.ItemsSource = _rows;
         AcceptAllBox.IsChecked = false;
         AcceptAllBox.Visibility = _rows.Any(r => r.HasSuggestion) ? Visibility.Visible : Visibility.Collapsed;
+        _autoSet.Clear();
+        AutoMatchBox.IsChecked = false;
+        AutoMatchBox.Visibility = _rows.Any(r => r.NeedsDecision) ? Visibility.Visible : Visibility.Collapsed;
         AlignBox.Visibility = _rows.Any(r => r.NeedsDecision) ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateSummary();
@@ -458,6 +461,35 @@ public partial class BankImportWindow : Window
     {
         var on = AcceptAllBox.IsChecked == true;
         foreach (var r in _rows.Where(r => r.HasSuggestion)) r.Accepted = on;
+        PreviewGrid.Items.Refresh();
+        UpdateSummary();
+    }
+
+    private readonly List<(BankPreviewRow Row, DecisionOption Pick)> _autoSet = new();
+
+    /// <summary>Coche : chaque ligne orange encore sans choix prend la proposition de l'application (l'écriture la plus proche,
+    /// jamais la même écriture pour deux lignes) ; les choix déjà faits sont conservés. Décoche : ces propositions sont retirées.</summary>
+    private void AutoMatch_Click(object sender, RoutedEventArgs e)
+    {
+        if (AutoMatchBox.IsChecked == true)
+        {
+            var used = _rows.Where(r => r.NeedsDecision).Select(r => r.Selected?.Decision)
+                .Where(d => d is { Kind: BankDecisionKind.Match or BankDecisionKind.Transfer, EntryId: not null }).Select(d => d!.EntryId!.Value).ToHashSet();
+            foreach (var r in _rows.Where(r => r.NeedsDecision && r.Selected?.Decision is null))
+            {
+                var pick = r.Options.FirstOrDefault(o => o.Decision is { Kind: BankDecisionKind.Match or BankDecisionKind.Transfer, EntryId: { } id } && !used.Contains(id));
+                if (pick is null) continue;
+                used.Add(pick.Decision!.EntryId!.Value);
+                r.Selected = pick;
+                _autoSet.Add((r, pick));
+            }
+        }
+        else
+        {
+            foreach (var (r, pick) in _autoSet)
+                if (ReferenceEquals(r.Selected, pick)) r.Selected = r.Options[0];   // un choix fait depuis à la main est conservé
+            _autoSet.Clear();
+        }
         PreviewGrid.Items.Refresh();
         UpdateSummary();
     }
